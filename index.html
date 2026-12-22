@@ -40,6 +40,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 .good{background:#dcfce7;color:#166534}
 .hide{display:none}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 <header>💰 Mis Finanzas</header>
@@ -54,7 +55,7 @@ function accrue(){let ch=false;const t=new Date(today()+'T12:00:00');for(const d
 let S=load();let tab='resumen';let month=new Date().toISOString().slice(0,7);
 
 function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(!d)return structuredClone(def);const o={...structuredClone(def),...d,cfg:{...def.cfg,...d.cfg}};if(!o.incomes.length&&o.cfg.income>0)o.incomes.push({id:'m0',name:'Ingreso mensual',type:'fijo',amt:o.cfg.income,min:0});return o}catch(e){return structuredClone(def)}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function save(){S._t=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}cloudPush()}
 const uid=()=>Math.random().toString(36).slice(2,9);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>{try{return new Intl.NumberFormat('es-CL',{style:'currency',currency:S.cfg.cur||'USD',maximumFractionDigits:0}).format(n||0)}catch(e){return (n||0).toFixed(0)+' '+S.cfg.cur}};
@@ -518,14 +519,32 @@ function ajustes(){const c=S.cfg;return `<div class="card"><h2>Ajustes</h2><form
  <div class="row"><label>Corto plazo<input name="rShort" type="number" step="0.1" value="${c.rShort}"></label><label>Mediano plazo<input name="rMid" type="number" step="0.1" value="${c.rMid}"></label><label>Largo plazo<input name="rLong" type="number" step="0.1" value="${c.rLong}"></label><button class="p">Guardar</button></div>
  <h3 style="margin-top:12px">Movimientos que no son tuyos (se ignoran al importar)</h3><p class="note">Una regla por línea: texto de la descripción y, opcional, un monto mínimo. Ej.: <code>COMERCIO X &gt; 500000</code> ignora los pagos QR de más de $500.000 (como el arriendo que pagas por tu hermano) y <code>NOMBRE PERSONA &gt; 500000</code> ignora lo que él te devuelve.</p>
  <label><textarea name="ignore" rows="4" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit">${esc(c.ignore||'')}</textarea></label></form></div>
- <div class="card"><h2>Tus datos</h2><p class="note">Todo se guarda solo en este navegador. Haz respaldo de vez en cuando.</p>
+ <div class="card"><h2>Tus datos</h2><p class="note">Tus datos se guardan en tu cuenta y se sincronizan entre tus dispositivos. Descarga un respaldo de vez en cuando.</p>
  <button class="s" onclick="exp()">Descargar respaldo</button> <label style="display:inline-block;margin-left:8px">Restaurar <input type="file" accept=".json" onchange="impJson(this)"></label>
- <button class="s" onclick="if(confirm('¿Borrar TODO?')){S=structuredClone(def);save();render()}">Borrar todo</button></div>`}
+ <button class="s" onclick="if(confirm('¿Borrar TODO?')){S=structuredClone(def);save();render()}">Borrar todo</button> <button class="s" onclick="doLogout()">Cerrar sesión</button></div>`}
 function saveCfg(e){e.preventDefault();const f=new FormData(e.target);S.cfg={country:f.get('country'),cur:(f.get('cur')||'USD').toUpperCase(),income:S.cfg.income,rShort:+f.get('rShort')||0,rMid:+f.get('rMid')||0,rLong:+f.get('rLong')||0,ignore:f.get('ignore')||''};save();alert('Guardado');render()}
 function exp(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='mis-finanzas.json';a.click()}
 function impJson(i){/* accrue se aplica en render */const r=new FileReader();r.onload=()=>{let d;try{d=JSON.parse(r.result)}catch(e){alert('Archivo inválido: no es un respaldo JSON.');return}if(!d||!Array.isArray(d.tx)){alert('Este archivo no parece un respaldo de Mis Finanzas.');return}S={...structuredClone(def),...d,cfg:{...def.cfg,...(d.cfg||{})}};save();tab='resumen';render();alert('Respaldo cargado: '+S.tx.length+' movimientos y '+S.debts.length+' deudas.')};r.onerror=()=>alert('No pude leer el archivo.');if(i.files&&i.files[0])r.readAsText(i.files[0])}
-render();
+/* ===== Nube (Supabase): inicio de sesión + sincronización ===== */
+const SB_URL='https://pntqudxdiavgbmtvxbiu.supabase.co',SB_KEY='sb_publishable_S-ybLggtkSdoDN6VuDH74Q_SBBh6SFX';
+let sb=null,cloudUser=null,pushT=null;
+function setSync(m){const e=document.getElementById('sync');if(e)e.textContent=m}
+function cloudPush(){if(!sb||!cloudUser)return;clearTimeout(pushT);setSync('☁ Guardando…');pushT=setTimeout(async()=>{try{const{error}=await sb.from('finanzas').upsert({user_id:cloudUser.id,data:S,updated_at:new Date().toISOString()});setSync(error?'⚠ No se pudo sincronizar':'☁ Sincronizado')}catch(e){setSync('⚠ Sin conexión')}},700)}
+async function cloudPull(){try{const{data,error}=await sb.from('finanzas').select('data').eq('user_id',cloudUser.id).maybeSingle();if(error)throw error;
+ if(data&&data.data&&Object.keys(data.data).length){const D=data.data;if(!S._t||(D._t||0)>=S._t){S={...structuredClone(def),...D,cfg:{...def.cfg,...(D.cfg||{})}};try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}setSync('☁ Sincronizado')}else cloudPush()}
+ else cloudPush()}catch(e){setSync('⚠ Sin conexión')}}
+function showLogin(msg){document.getElementById('nav').innerHTML='';document.getElementById('app').innerHTML=`<div class="card" style="max-width:420px;margin:40px auto"><h2>Mis Finanzas</h2><p class="note">Entra con tu cuenta para ver tus datos en cualquier dispositivo.</p><form onsubmit="doLogin(event)"><label>Correo<input name="email" type="email" autocomplete="email" required></label><label>Contraseña (mínimo 8 caracteres)<input name="pw" type="password" minlength="8" autocomplete="current-password" required></label><p><button class="p">Entrar</button> <button type="button" class="s" onclick="doSignup(this.form)">Crear mi cuenta</button></p></form><p id="lmsg" class="note">${msg||''}</p></div>`}
+function lmsg(m){const e=document.getElementById('lmsg');if(e)e.textContent=m}
+async function doLogin(e){e.preventDefault();const f=new FormData(e.target);lmsg('Entrando…');const{data,error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('pw')});if(error){lmsg('No pude entrar: '+error.message);return}cloudUser=data.user;await cloudPull();render()}
+async function doSignup(form){const f=new FormData(form),email=f.get('email'),pw=f.get('pw');if(!email||!pw||pw.length<8){lmsg('Escribe tu correo y una contraseña de al menos 8 caracteres.');return}lmsg('Creando cuenta…');const{data,error}=await sb.auth.signUp({email,password:pw});if(error){lmsg('No pude crear la cuenta: '+error.message);return}if(data.session){cloudUser=data.user;await cloudPull();render()}else lmsg('Cuenta creada. Revisa tu correo para confirmarla y luego entra.')}
+async function doLogout(){try{await sb.auth.signOut()}catch(e){}try{localStorage.removeItem(KEY)}catch(e){}S=structuredClone(def);cloudUser=null;showLogin()}
+async function boot(){if(SB_URL.startsWith('__')||!window.supabase){render();return}
+ sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
+ const{data}=await sb.auth.getSession();if(data.session){cloudUser=data.session.user;await cloudPull();render()}else showLogin()}
+
+boot();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
+<div id="sync" style="position:fixed;right:10px;bottom:8px;font-size:12px;color:#6b7280;background:#fff;padding:3px 8px;border-radius:10px;border:1px solid #e5e7eb"></div>
 </body>
 </html>
